@@ -1,12 +1,21 @@
+from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
-from app.db import DatabaseClient, VALID_STATUSES
+from app.db import DatabaseClient, VALID_STATUSES, init_sqlite_schema, seed_sqlite_sample_data
 from app.fees import calculate_fee_and_total
-from app.schemas import CreateTransferRequest, HealthResponse, TransferResponse
+from app.schemas import (
+    CreateTransferRequest,
+    CustomerWithRecipients,
+    HealthResponse,
+    RecipientSummary,
+    TransferResponse,
+)
+
+STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
 
 def get_db() -> DatabaseClient:
@@ -35,6 +44,44 @@ def create_app(db_client: Optional[DatabaseClient] = None) -> FastAPI:
 
     if db_client is not None:
         app.dependency_overrides[get_db] = lambda: db_client
+    else:
+        default_db = DatabaseClient()
+        if default_db.is_sqlite:
+            init_sqlite_schema(default_db.database_url)
+            seed_sqlite_sample_data(default_db.database_url)
+
+    @app.get("/", include_in_schema=False)
+    def serve_ui() -> FileResponse:
+        return FileResponse(STATIC_INDEX)
+
+    @app.get("/customers", response_model=list[CustomerWithRecipients])
+    def list_customers(db: DatabaseClient = Depends(get_db)) -> list[CustomerWithRecipients]:
+        with db.connection() as conn:
+            customers = db.fetch_all(conn, "SELECT id, full_name, email FROM customers ORDER BY id ASC")
+            recipients = db.fetch_all(
+                conn,
+                "SELECT id, customer_id, full_name, account_number FROM recipients ORDER BY id ASC",
+            )
+
+        by_customer: dict[int, list[RecipientSummary]] = {}
+        for r in recipients:
+            by_customer.setdefault(r["customer_id"], []).append(
+                RecipientSummary(
+                    id=r["id"],
+                    fullName=r["full_name"],
+                    accountNumber=r["account_number"],
+                )
+            )
+
+        return [
+            CustomerWithRecipients(
+                id=c["id"],
+                fullName=c["full_name"],
+                email=c["email"],
+                recipients=by_customer.get(c["id"], []),
+            )
+            for c in customers
+        ]
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -59,14 +106,41 @@ def create_app(db_client: Optional[DatabaseClient] = None) -> FastAPI:
     @app.post("/transfers", response_model=TransferResponse, status_code=status.HTTP_201_CREATED)
     def create_transfer(
         payload: CreateTransferRequest,
+        idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
         db: DatabaseClient = Depends(get_db),
-    ) -> TransferResponse:
+    ) -> TransferResponse | JSONResponse:
         try:
             normalized_amount, fee, total = calculate_fee_and_total(payload.amount)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+        cleaned_key = idempotency_key.strip() if idempotency_key else None
+        if cleaned_key == "":
+            cleaned_key = None
+
         with db.connection() as conn:
+            if cleaned_key is not None:
+                existing = db.fetch_one(
+                    conn,
+                    "SELECT * FROM transfers WHERE idempotency_key = %s",
+                    (cleaned_key,),
+                )
+                if existing is not None:
+                    same_request = (
+                        existing["customer_id"] == payload.customerId
+                        and existing["recipient_id"] == payload.recipientId
+                        and round(float(existing["amount"]), 2) == round(float(normalized_amount), 2)
+                    )
+                    if not same_request:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail="Idempotency-Key already used with different transfer parameters.",
+                        )
+                    return JSONResponse(
+                        status_code=status.HTTP_200_OK,
+                        content=_row_to_transfer(existing).model_dump(mode="json"),
+                    )
+
             customer = db.fetch_one(
                 conn,
                 "SELECT id FROM customers WHERE id = %s",
@@ -95,8 +169,8 @@ def create_app(db_client: Optional[DatabaseClient] = None) -> FastAPI:
             row = db.insert_returning_id(
                 conn,
                 """
-                INSERT INTO transfers (customer_id, recipient_id, amount, fee, total, status)
-                VALUES (%s, %s, %s, %s, %s, 'PENDING')
+                INSERT INTO transfers (customer_id, recipient_id, amount, fee, total, status, idempotency_key)
+                VALUES (%s, %s, %s, %s, %s, 'PENDING', %s)
                 RETURNING *
                 """,
                 (
@@ -105,6 +179,7 @@ def create_app(db_client: Optional[DatabaseClient] = None) -> FastAPI:
                     float(normalized_amount),
                     float(fee),
                     float(total),
+                    cleaned_key,
                 ),
             )
 

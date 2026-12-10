@@ -127,7 +127,49 @@ def init_sqlite_schema(database_url: str) -> None:
                 total REAL NOT NULL,
                 status TEXT NOT NULL DEFAULT 'PENDING'
                     CHECK (status IN ('PENDING', 'PAID', 'FAILED', 'CANCELLED')),
+                idempotency_key TEXT UNIQUE,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+            """
+        )
+
+
+def seed_sqlite_sample_data(database_url: str) -> None:
+    """Populate SQLite with sample data if customers table is empty."""
+    client = DatabaseClient(database_url)
+    if not client.is_sqlite:
+        return
+    with client.connection() as conn:
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM customers").fetchone()
+        if row["cnt"] > 0:
+            return
+        conn.executescript(
+            """
+            INSERT INTO customers (full_name, email, phone) VALUES
+                ('Tendai Moyo', 'tendai.moyo@example.com', '+263771000001'),
+                ('Rumbi Chikwanda', 'rumbi.chikwanda@example.com', '+263771000002'),
+                ('Farai Ncube', 'farai.ncube@example.com', '+263771000003'),
+                ('Chipo Mutasa', 'chipo.mutasa@example.com', '+263771000004');
+
+            INSERT INTO recipients (customer_id, full_name, phone, account_number) VALUES
+                (1, 'Nyasha Moyo', '+263772000001', 'ACC-1001'),
+                (1, 'Kudzai Dube', '+263772000002', 'ACC-1002'),
+                (2, 'Tinashe Chikwanda', '+263772000003', 'ACC-2001'),
+                (2, 'Blessing Sibanda', '+263772000004', 'ACC-2002'),
+                (3, 'Tatenda Ncube', '+263772000005', 'ACC-3001');
+
+            INSERT INTO transfers (customer_id, recipient_id, amount, fee, total, status, created_at) VALUES
+                (1, 1, 100.00, 3.00, 103.00, 'PAID', datetime('now', '-5 days')),
+                (1, 2, 50.00, 2.00, 52.00, 'PENDING', datetime('now', '-3 hours')),
+                (1, 1, 250.00, 7.50, 257.50, 'PAID', datetime('now', '-2 days')),
+                (1, 2, 10.00, 2.00, 12.00, 'CANCELLED', datetime('now', '-1 day')),
+                (1, 1, 400.00, 12.00, 412.00, 'PAID', datetime('now', '-35 days')),
+                (2, 3, 1000.00, 30.00, 1030.00, 'PAID', datetime('now', '-4 days')),
+                (2, 4, 66.67, 2.00, 68.67, 'PENDING', datetime('now', '-2 hours')),
+                (2, 3, 200.00, 6.00, 206.00, 'FAILED', datetime('now', '-3 days')),
+                (2, 4, 75.00, 2.25, 77.25, 'PENDING', datetime('now', '-15 minutes')),
+                (3, 5, 500.00, 15.00, 515.00, 'PAID', datetime('now', '-2 days')),
+                (3, 5, 150.00, 4.50, 154.50, 'PENDING', datetime('now', '-2 days')),
+                (3, 5, 80.00, 2.40, 82.40, 'PAID', datetime('now', '-40 days'));
             """
         )

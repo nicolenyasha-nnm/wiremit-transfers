@@ -148,3 +148,37 @@ def test_list_customer_transfers_newest_first_and_status_filter(client: TestClie
 
     missing_customer = client.get("/customers/999/transfers")
     assert missing_customer.status_code == 404
+
+
+def test_create_transfer_idempotency_key(client: TestClient) -> None:
+    headers = {"Idempotency-Key": "req-abc-123"}
+    payload = {"customerId": 1, "recipientId": 1, "amount": 100.0}
+
+    first = client.post("/transfers", json=payload, headers=headers)
+    assert first.status_code == 201
+    first_id = first.json()["id"]
+
+    # Repeating with same key and payload returns 200 and the same transfer
+    replay = client.post("/transfers", json=payload, headers=headers)
+    assert replay.status_code == 200
+    assert replay.json()["id"] == first_id
+
+    # Reusing key with different amount returns 409 Conflict
+    conflict = client.post(
+        "/transfers",
+        json={"customerId": 1, "recipientId": 1, "amount": 200.0},
+        headers=headers,
+    )
+    assert conflict.status_code == 409
+
+
+def test_ui_and_customers_endpoint(client: TestClient) -> None:
+    ui_resp = client.get("/")
+    assert ui_resp.status_code == 200
+    assert "Wiremit Transfers" in ui_resp.text
+
+    cust_resp = client.get("/customers")
+    assert cust_resp.status_code == 200
+    data = cust_resp.json()
+    assert len(data) == 2
+    assert data[0]["recipients"][0]["fullName"] == "Nyasha Moyo"

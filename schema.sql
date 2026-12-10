@@ -30,6 +30,7 @@ CREATE TABLE transfers (
     total NUMERIC(10, 2) NOT NULL CHECK (total = amount + fee),
     status VARCHAR(20) NOT NULL DEFAULT 'PENDING'
         CHECK (status IN ('PENDING', 'PAID', 'FAILED', 'CANCELLED')),
+    idempotency_key VARCHAR(128) UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

@@ -7,7 +7,9 @@ First version of Wiremit's USD transfers service, built for the Graduate Trainee
 I chose to focus primarily on **Backend** engineering:
 - **Exact monetary arithmetic**: `app/fees.py` uses Python's `Decimal` with `ROUND_HALF_UP` to 2 decimal places instead of binary `float`, preventing rounding drift on fee and total calculations.
 - **Strict input validation & clear error codes**: All validation errors (including malformed JSON bodies and missing fields) return HTTP `400` with a clear `detail` message, missing resources return `404`, and invalid state transitions (`PATCH /transfers/{id}/cancel` on non-`PENDING` transfers) return `409`.
-- **Automated test coverage**: All 5 endpoints and the fee calculator are covered by `pytest` tests (`tests/test_fees.py` and `tests/test_api.py`).
+- **Idempotency keys**: `POST /transfers` supports an optional `Idempotency-Key` header so retried client requests safely return the original transfer (`200`) instead of creating duplicates, or `409` if reused with different parameters.
+- **Simple Web UI + SQLite local mode**: `GET /` serves a lightweight dashboard (`app/static/index.html`) for creating, filtering, and cancelling transfers. When `DATABASE_URL`/`DB_HOST` are unset, the API automatically initializes and seeds a local SQLite database (`wiremit.db`).
+- **Automated test coverage**: All endpoints, idempotency behavior, and the fee calculator are covered by `pytest` tests (`tests/test_fees.py` and `tests/test_api.py`).
 
 ## Project Structure
 

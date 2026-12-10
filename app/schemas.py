@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal, Union
+from typing import Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -23,6 +23,19 @@ class TransferResponse(BaseModel):
     total: float
     status: TransferStatus
     createdAt: Union[datetime, str]
+
+
+class RecipientSummary(BaseModel):
+    id: int
+    fullName: str
+    accountNumber: Optional[str] = None
+
+
+class CustomerWithRecipients(BaseModel):
+    id: int
+    fullName: str
+    email: str
+    recipients: list[RecipientSummary]
 
 
 class HealthResponse(BaseModel):
